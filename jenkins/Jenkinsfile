@@ -1,5 +1,5 @@
-# Declarative pipeline for the Spring Boot POS application.
-# Stages: Git Clone -> Build (Maven + tests) -> Docker image -> Run container.
+// Declarative pipeline for the Spring Boot POS application.
+// Stages: Git Clone -> Build (Maven + tests) -> Docker image -> Run container.
 pipeline {
     agent any
 
@@ -18,18 +18,17 @@ pipeline {
     stages {
         stage('Git Clone') {
             steps {
-                echo 'Cloning the GitHub repository...'
-                checkout([$class: 'GitSCM',
-                    branches: [[name: '*/main']],
-                    userRemoteConfigs: [[url: 'https://github.com/zAK4-7/J2E-TP30-Jenkins-CICD.git']]
-                ])
+                echo 'Fetching the GitHub repository...'
+                // Using the git step registers the SCM source, which the GitHub
+                // webhook needs in order to trigger a new build on push.
+                git branch: 'main', url: 'https://github.com/zAK4-7/J2E-TP30-Jenkins-CICD.git'
             }
         }
 
         stage('Build') {
             steps {
                 echo 'Running mvn clean install (compilation + unit tests)...'
-                bat 'mvn clean install -B'
+                sh 'mvn clean install -B'
             }
             post {
                 success {
@@ -41,7 +40,7 @@ pipeline {
         stage('Create Docker Image') {
             steps {
                 echo 'Building the Docker image...'
-                bat 'docker build -t %IMAGE_NAME% .'
+                sh 'docker build -t ${IMAGE_NAME} .'
             }
         }
 
@@ -49,18 +48,17 @@ pipeline {
             steps {
                 echo 'Starting the container on port 8585...'
                 // Remove a previous container first, otherwise docker run fails
-                bat 'docker rm -f %CONTAINER_NAME% 2>nul || ver > nul'
-                bat 'docker run --name %CONTAINER_NAME% -d -p %HOST_PORT%:%APP_PORT% %IMAGE_NAME%'
-                // Smoke test: the pipeline only succeeds if the app really answers
-                bat 'timeout /t 12 /nobreak >nul'
-                bat 'curl -s http://localhost:%HOST_PORT%/info'
+                sh 'docker rm -f $CONTAINER_NAME || true'
+                sh 'docker run --name ${CONTAINER_NAME} -d -p ${HOST_PORT}:${APP_PORT} ${IMAGE_NAME}'
+                // Smoke test: the app publishes on the Docker host, not inside this container
+                sh 'for i in $(seq 1 40); do if curl -sf http://host.docker.internal:${HOST_PORT}/info; then exit 0; fi; sleep 3; done; echo "application did not start"; exit 1'
             }
         }
     }
 
     post {
         always {
-            bat 'docker ps -a --filter name=%CONTAINER_NAME%'
+            sh 'docker ps -a --filter name=${CONTAINER_NAME}'
         }
     }
 }
