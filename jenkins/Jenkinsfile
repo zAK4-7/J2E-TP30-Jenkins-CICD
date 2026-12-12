@@ -1,0 +1,66 @@
+# Declarative pipeline for the Spring Boot POS application.
+# Stages: Git Clone -> Build (Maven + tests) -> Docker image -> Run container.
+pipeline {
+    agent any
+
+    tools {
+        // Must match the Maven installation declared in Manage Jenkins -> Tools
+        maven 'maven'
+    }
+
+    environment {
+        IMAGE_NAME = 'zaka47/pos'
+        CONTAINER_NAME = 'test-pos'
+        HOST_PORT = '8585'
+        APP_PORT = '8282'
+    }
+
+    stages {
+        stage('Git Clone') {
+            steps {
+                echo 'Cloning the GitHub repository...'
+                checkout([$class: 'GitSCM',
+                    branches: [[name: '*/main']],
+                    userRemoteConfigs: [[url: 'https://github.com/zAK4-7/J2E-TP30-Jenkins-CICD.git']]
+                ])
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo 'Running mvn clean install (compilation + unit tests)...'
+                bat 'mvn clean install -B'
+            }
+            post {
+                success {
+                    junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml'
+                }
+            }
+        }
+
+        stage('Create Docker Image') {
+            steps {
+                echo 'Building the Docker image...'
+                bat 'docker build -t %IMAGE_NAME% .'
+            }
+        }
+
+        stage('Run') {
+            steps {
+                echo 'Starting the container on port 8585...'
+                // Remove a previous container first, otherwise docker run fails
+                bat 'docker rm -f %CONTAINER_NAME% 2>nul || ver > nul'
+                bat 'docker run --name %CONTAINER_NAME% -d -p %HOST_PORT%:%APP_PORT% %IMAGE_NAME%'
+                // Smoke test: the pipeline only succeeds if the app really answers
+                bat 'timeout /t 12 /nobreak >nul'
+                bat 'curl -s http://localhost:%HOST_PORT%/info'
+            }
+        }
+    }
+
+    post {
+        always {
+            bat 'docker ps -a --filter name=%CONTAINER_NAME%'
+        }
+    }
+}
